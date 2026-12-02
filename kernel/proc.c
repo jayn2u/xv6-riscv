@@ -122,8 +122,6 @@ allocproc(void)
   return 0;
 
 found:
-  memset(&p->mmapped, 0, sizeof(p->mmapped));
-  memset(&p->mmap_used, 0, sizeof(p->mmap_used));
   p->pid = allocpid();
   p->state = USED;
 
@@ -160,15 +158,8 @@ freeproc(struct proc *p)
   if(p->trapframe)
     kfree((void*)p->trapframe);
   p->trapframe = 0;
-  if(p->pagetable) {
-    for (int i = 0; i < MAX_MMAP; i++) {
-      if (p->mmap_used[i] != 0 && p->mmapped[i]) {
-        uvmunmap(p->pagetable, p->mmapped[i], 1, 1);
-        p->mmap_used[i] = 0;
-      }
-    }
+  if(p->pagetable)
     proc_freepagetable(p->pagetable, p->sz);
-  }
   p->pagetable = 0;
   p->sz = 0;
   p->pid = 0;
@@ -253,10 +244,6 @@ growproc(int n)
     if(sz + n > TRAPFRAME) {
       return -1;
     }
-      for (int i = 0; i < MAX_MMAP; i++) {
-        if (p->mmap_used[i] == 0) continue;
-        if (sz + n > p->mmapped[i] && sz <= p->mmapped[i]) return -1;
-      }
     if((sz = uvmalloc(p->pagetable, sz, sz + n, PTE_W)) == 0) {
       return -1;
     }
@@ -289,35 +276,6 @@ kfork(void)
   }
   np->sz = p->sz;
 
-  for (int i = 0; i < MAX_MMAP; i++) {
-    if (p->mmap_used[i] == 0) continue;
-
-    uint64 va = p->mmapped[i];
-    pte_t *pte = walk(p->pagetable, va, 0);
-    if (pte == 0 || (*pte & PTE_V) == 0) {
-      freeproc(np);
-      release(&np->lock);
-      return -1;
-
-    }
-    uint64 pa = PTE2PA(*pte);
-    char* mem = kalloc();
-    if (mem == 0) {
-      freeproc(np);
-      release(&np->lock);
-      return -1;
-    }
-    memmove(mem, (void*)pa, PGSIZE);
-    uint64 flags = PTE_FLAGS(*pte);
-    if (mappages(np->pagetable, va, PGSIZE, (uint64)mem, flags) < 0) {
-      kfree(mem);
-      freeproc(np);
-      release(&np->lock);
-      return -1;
-    }
-    np->mmapped[i] = va;
-    np->mmap_used[i] = 1;
-  }
   // copy saved user registers.
   *(np->trapframe) = *(p->trapframe);
 
